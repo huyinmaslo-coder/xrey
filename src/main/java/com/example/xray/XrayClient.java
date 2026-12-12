@@ -30,7 +30,7 @@ import java.io.Reader;
 import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -79,7 +79,7 @@ public class XrayClient implements ClientModInitializer {
 
     private static KeyBinding toggleKey;
     private static KeyBinding menuKey;
-    private static final Map<Block, Boolean> CACHE = new HashMap<>();
+    private static final Map<Block, Boolean> CACHE = new ConcurrentHashMap<>();
     private static int tick = 0;
 
     @Override

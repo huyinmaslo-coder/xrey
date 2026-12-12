@@ -19,20 +19,17 @@ import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
-import net.minecraft.util.math.Direction;
 import org.lwjgl.glfw.GLFW;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 public class XrayClient implements ClientModInitializer {
 
@@ -66,6 +63,7 @@ public class XrayClient implements ClientModInitializer {
             } catch (Exception e) {
                 e.printStackTrace();
             }
+            INSTANCE.enabled = false; // при запуске всегда выключен
         }
 
         public static void save() {
@@ -77,14 +75,19 @@ public class XrayClient implements ClientModInitializer {
         }
     }
 
+    /** Быстрый флаг для миксина: читается из потоков построения чанков. */
+    public static volatile boolean active = false;
+    /** Готовый набор нужных блоков. После публикации только читается, поэтому потокобезопасен. */
+    private static volatile Set<Block> targets = null;
+
     private static KeyBinding toggleKey;
     private static KeyBinding menuKey;
-    private static final Map<Block, Boolean> CACHE = new ConcurrentHashMap<>();
     private static int tick = 0;
 
     @Override
     public void onInitializeClient() {
         Config.load();
+        active = false;
 
         KeyBinding.Category cat = KeyBinding.Category.create(Identifier.of("xray", "category"));
         toggleKey = KeyBindingHelper.registerKeyBinding(
@@ -113,6 +116,7 @@ public class XrayClient implements ClientModInitializer {
 
     public static void setEnabled(boolean value) {
         Config.INSTANCE.enabled = value;
+        active = value;
         Config.save();
         onConfigChanged();
         MinecraftClient mc = MinecraftClient.getInstance();
@@ -122,27 +126,41 @@ public class XrayClient implements ClientModInitializer {
     }
 
     public static void onConfigChanged() {
-        CACHE.clear();
+        targets = null; // пересоберётся при первом обращении
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc.worldRenderer != null) {
+        if (mc.world != null && mc.worldRenderer != null) {
             mc.worldRenderer.reload();
         }
     }
 
-    public static boolean isTarget(BlockState state) {
-        return CACHE.computeIfAbsent(state.getBlock(), b -> {
-            String path = Registries.BLOCK.getId(b).getPath();
-            for (var e : Config.INSTANCE.ores.entrySet()) {
-                if (!e.getValue()) continue;
-                String k = e.getKey();
-                if (k.equals("debris")) {
-                    if (path.equals("ancient_debris")) return true;
-                } else if (path.endsWith("_ore") && path.contains(k)) {
-                    return true;
-                }
+    private static boolean matches(String path) {
+        for (var e : Config.INSTANCE.ores.entrySet()) {
+            if (!e.getValue()) continue;
+            String k = e.getKey();
+            if (k.equals("debris")) {
+                if (path.equals("ancient_debris")) return true;
+            } else if (path.endsWith("_ore") && path.contains(k)) {
+                return true;
             }
-            return false;
-        });
+        }
+        return false;
+    }
+
+    private static synchronized Set<Block> buildTargets() {
+        Set<Block> existing = targets;
+        if (existing != null) return existing;
+        Set<Block> set = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Block b : Registries.BLOCK) {
+            if (matches(Registries.BLOCK.getId(b).getPath())) set.add(b);
+        }
+        targets = set;
+        return set;
+    }
+
+    public static boolean isTarget(BlockState state) {
+        Set<Block> t = targets;
+        if (t == null) t = buildTargets();
+        return t.contains(state.getBlock());
     }
 
     public static class SettingsScreen extends Screen {
@@ -220,17 +238,6 @@ public class XrayClient implements ClientModInitializer {
         @Override
         public void close() {
             this.client.setScreen(parent);
-        }
-    }
-}
-
-@Mixin(Block.class)
-class BlockMixin {
-    @Inject(method = "shouldDrawSide", at = @At("HEAD"), cancellable = true)
-    private static void xray$shouldDrawSide(BlockState state, BlockState otherState, Direction side,
-                                            CallbackInfoReturnable<Boolean> cir) {
-        if (XrayClient.Config.INSTANCE.enabled) {
-            cir.setReturnValue(XrayClient.isTarget(state));
         }
     }
 }

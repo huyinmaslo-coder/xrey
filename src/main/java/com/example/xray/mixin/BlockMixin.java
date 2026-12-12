@@ -14,7 +14,7 @@ public class BlockMixin {
     @Inject(method = "shouldDrawSide", at = @At("HEAD"), cancellable = true)
     private static void xray$shouldDrawSide(BlockState state, BlockState otherState, Direction side,
                                             CallbackInfoReturnable<Boolean> cir) {
-        if (XrayClient.Config.INSTANCE.enabled) {
+        if (XrayClient.active) {
             cir.setReturnValue(XrayClient.isTarget(state));
         }
     }

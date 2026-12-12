@@ -1,18 +1,8 @@
 {
-  "schemaVersion": 1,
-  "id": "xray",
-  "version": "${version}",
-  "name": "Simple XRay",
-  "description": "Клиентский X-Ray с меню настроек",
-  "environment": "client",
-  "entrypoints": {
-    "client": ["com.example.xray.XrayClient"]
-  },
-  "mixins": ["xray.mixins.json"],
-  "depends": {
-    "fabricloader": ">=0.16.0",
-    "minecraft": "~1.21.11",
-    "java": ">=21",
-    "fabric-api": "*"
-  }
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.example.xray",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["BlockMixin"],
+  "injectors": { "defaultRequire": 1 }
 }

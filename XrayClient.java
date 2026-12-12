@@ -3,6 +3,7 @@ package com.example.xray;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.loader.api.FabricLoader;
@@ -40,6 +41,7 @@ public class XrayClient implements ClientModInitializer {
 
         public boolean enabled = false;
         public boolean fullbright = true;
+        public int radius = 16; // дальность прорисовки в чанках при включённом XRay
         public Map<String, Boolean> ores = new LinkedHashMap<>();
 
         public Config() {
@@ -56,6 +58,7 @@ public class XrayClient implements ClientModInitializer {
                         Config c = GSON.fromJson(r, Config.class);
                         if (c != null) {
                             for (var e : new Config().ores.entrySet()) c.ores.putIfAbsent(e.getKey(), e.getValue());
+                            if (c.radius < 8 || c.radius > 32) c.radius = 16;
                             INSTANCE = c;
                         }
                     }
@@ -75,10 +78,12 @@ public class XrayClient implements ClientModInitializer {
         }
     }
 
-    /** Флаг для миксина: читается из потоков построения чанков. */
+    /** Флаг для миксинов: читается из потоков построения чанков. */
     public static volatile boolean active = false;
     /** Готовый набор нужных блоков, после публикации только читается. */
     private static volatile Set<Block> targets = null;
+    /** Прежняя дальность прорисовки игрока, чтобы вернуть при выключении. */
+    private static int savedViewDistance = -1;
 
     private static KeyBinding toggleKey;
     private static KeyBinding menuKey;
@@ -94,6 +99,9 @@ public class XrayClient implements ClientModInitializer {
                 new KeyBinding("XRay: toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_X, cat));
         menuKey = KeyBindingHelper.registerKeyBinding(
                 new KeyBinding("XRay: menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_Z, cat));
+
+        // если игру закрыли с включённым XRay, вернуть прежнюю дальность прорисовки
+        ClientLifecycleEvents.CLIENT_STOPPING.register(c -> restoreViewDistance());
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (Config.INSTANCE.enabled) {
@@ -117,15 +125,43 @@ public class XrayClient implements ClientModInitializer {
         });
     }
 
+    private static void applyViewDistance() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.options == null) return;
+        if (savedViewDistance < 0) savedViewDistance = mc.options.getViewDistance().getValue();
+        mc.options.getViewDistance().setValue(Config.INSTANCE.radius);
+    }
+
+    private static void restoreViewDistance() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (savedViewDistance >= 0 && mc.options != null) {
+            mc.options.getViewDistance().setValue(savedViewDistance);
+        }
+        savedViewDistance = -1;
+    }
+
     public static void setEnabled(boolean value) {
         Config.INSTANCE.enabled = value;
         active = value;
         Config.save();
         MinecraftClient mc = MinecraftClient.getInstance();
         mc.chunkCullingEnabled = !value;
+        if (value) {
+            applyViewDistance();
+        } else {
+            restoreViewDistance();
+        }
         onConfigChanged();
         if (!value && mc.player != null) {
             mc.player.removeStatusEffect(StatusEffects.NIGHT_VISION);
+        }
+    }
+
+    public static void changeRadius(int delta) {
+        Config.INSTANCE.radius = Math.max(8, Math.min(32, Config.INSTANCE.radius + delta));
+        Config.save();
+        if (Config.INSTANCE.enabled) {
+            applyViewDistance();
         }
     }
 
@@ -169,17 +205,23 @@ public class XrayClient implements ClientModInitializer {
 
     public static class SettingsScreen extends Screen {
         private final Screen parent;
+        private ButtonWidget radiusButton;
 
         public SettingsScreen(Screen parent) {
             super(Text.literal("XRay Settings"));
             this.parent = parent;
         }
 
+        private static Text radiusText() {
+            return Text.literal("Радиус: " + Config.INSTANCE.radius + " чанков");
+        }
+
         @Override
         protected void init() {
             int w = 150, h = 20, gap = 4;
-            int left = this.width / 2 - w - gap / 2;
-            int right = this.width / 2 + gap / 2;
+            int cx = this.width / 2;
+            int left = cx - w - gap / 2;
+            int right = cx + gap / 2;
             int y = 40;
 
             addDrawableChild(ButtonWidget.builder(label("XRay", Config.INSTANCE.enabled), b -> {
@@ -192,6 +234,20 @@ public class XrayClient implements ClientModInitializer {
                 Config.save();
                 b.setMessage(label("Fullbright", Config.INSTANCE.fullbright));
             }).dimensions(right, y, w, h).build());
+
+            y += 30;
+            radiusButton = ButtonWidget.builder(radiusText(), b -> {})
+                    .dimensions(cx - 65, y, 130, h).build();
+            radiusButton.active = false;
+            addDrawableChild(ButtonWidget.builder(Text.literal("-"), b -> {
+                changeRadius(-2);
+                radiusButton.setMessage(radiusText());
+            }).dimensions(cx - 110, y, 40, h).build());
+            addDrawableChild(radiusButton);
+            addDrawableChild(ButtonWidget.builder(Text.literal("+"), b -> {
+                changeRadius(2);
+                radiusButton.setMessage(radiusText());
+            }).dimensions(cx + 70, y, 40, h).build());
 
             y += 30;
             int i = 0;
@@ -210,7 +266,7 @@ public class XrayClient implements ClientModInitializer {
             }
 
             addDrawableChild(ButtonWidget.builder(Text.literal("Готово"), b -> close())
-                    .dimensions(this.width / 2 - 100, this.height - 30, 200, 20).build());
+                    .dimensions(cx - 100, this.height - 30, 200, 20).build());
         }
 
         private static String pretty(String k) {
